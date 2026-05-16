@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Solid Spectrum Pro</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+        body { background-color: #000; color: #fff; font-family: sans-serif; overflow: hidden; height: 100vh; width: 100vw; display: flex; flex-direction: column; }
+        header { background: #111; padding: 5px 15px; display: flex; justify-content: space-between; align-items: center; height: 45px; border-bottom: 1px solid #333; }
+        .logo { font-size: 12px; font-weight: bold; letter-spacing: 2px; }
+        .controls { display: flex; gap: 8px; }
+        button { background: #222; border: 1px solid #444; color: white; padding: 5px 10px; border-radius: 4px; font-size: 10px; font-weight: bold; }
+        button.active { border-color: #ff3333; color: #ff3333; }
+        canvas { display: block; width: 100%; height: calc(100vh - 45px); background: #000; }
+    </style>
+</head>
+<body>
+
+    <header>
+        <div class="logo">SOLID SPECTRUM</div>
+        <div class="controls">
+            <button id="mBtn" onclick="initMic()">🎙️ MIC SYNC</button>
+            <button onclick="document.getElementById('aud').click()">🎵 UPLOAD</button>
+            <button onclick="location.reload()">🔄 RESET</button>
+        </div>
+    </header>
+
+    <canvas id="canvas"></canvas>
+    <input type="file" id="aud" hidden accept="audio/*" onchange="handleFile(event)">
+
+    <script>
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        const barCount = 128; // Optimized for landscape density
+        let audioCtx, analyser, dataArray, source;
+
+        function setup() {
+            if (!audioCtx) {
+                audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                analyser = audioCtx.createAnalyser();
+                analyser.fftSize = 1024; // High resolution internally
+                analyser.smoothingTimeConstant = 0.8;
+            }
+        }
+
+        window.onresize = () => { canvas.width = window.innerWidth; canvas.height = window.innerHeight - 45; };
+        window.onresize();
+
+        async function initMic() {
+            setup();
+            try {
+                // FIXED: Advanced audio constraints to bypass "Call Mode" audio degradation
+                const constraints = {
+                    audio: {
+                        echoCancellation: false,
+                        noiseSuppression: false,
+                        autoGainControl: false
+                    }
+                };
+                
+                const s = await navigator.mediaDevices.getUserMedia(constraints);
+                if (source) source.disconnect();
+                source = audioCtx.createMediaStreamSource(s);
+                source.connect(analyser);
+                document.getElementById('mBtn').classList.add('active');
+                draw();
+            } catch (err) {
+                console.error("Microphone access denied or error occurred:", err);
+            }
+        }
+
+        function handleFile(e) {
+            setup();
+            const url = URL.createObjectURL(e.target.files[0]);
+            const a = new Audio(url);
+            if (source) source.disconnect();
+            source = audioCtx.createMediaElementSource(a);
+            source.connect(analyser);
+            analyser.connect(audioCtx.destination);
+            a.play();
+            draw();
+        }
+
+        function draw() {
+            requestAnimationFrame(draw);
+            dataArray = new Uint8Array(analyser.frequencyBinCount);
+            analyser.getByteFrequencyData(dataArray);
+
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            const spacing = 1.5;
+            const barWidth = (canvas.width / barCount) - spacing;
+
+            for (let i = 0; i < barCount; i++) {
+                // MATH FIX: Logarithmic mapping to fill the "missing" right side
+                // We use only the first 70% of the data where the sound actually is
+                const index = Math.floor(i * (dataArray.length * 0.7) / barCount);
+                let raw = dataArray[index];
+
+                // SLOPE FIX: Make the 2nd part stay lower (Green zone)
+                const slope = Math.pow(1 - (i / barCount), 0.5); 
+                const val = (raw / 255) * canvas.height * slope;
+
+                const x = i * (barWidth + spacing);
+                const y = canvas.height - val;
+
+                const g = ctx.createLinearGradient(0, canvas.height, 0, 0);
+                g.addColorStop(0, '#00ff00');   // Green bottom
+                g.addColorStop(0.6, '#ffff00'); // Yellow mid
+                g.addColorStop(0.9, '#ff0000'); // Red top peak
+
+                ctx.fillStyle = g;
+                ctx.fillRect(x, y, barWidth, val);
+            }
+        }
+    </script>
+</body>
+</html>
